@@ -71,7 +71,7 @@ function persistCache(): void {
  * Try to get a token silently from the cache.
  * Returns null if no cached account is found.
  */
-async function acquireTokenSilent(): Promise<string | null> {
+async function acquireTokenSilent(scopes: string[]): Promise<string | null> {
   const client = getMsalClient();
   const cache = client.getTokenCache();
   const accounts = await cache.getAllAccounts();
@@ -83,7 +83,7 @@ async function acquireTokenSilent(): Promise<string | null> {
   try {
     const result = await client.acquireTokenSilent({
       account: accounts[0],
-      scopes: GRAPH_SCOPES,
+      scopes,
     });
 
     if (result?.accessToken) {
@@ -102,14 +102,14 @@ async function acquireTokenSilent(): Promise<string | null> {
  * Opens the default browser, starts a local HTTP server to catch the redirect,
  * exchanges the authorization code for tokens, and persists the cache.
  */
-async function acquireTokenInteractive(): Promise<string> {
+async function acquireTokenInteractive(scopes: string[]): Promise<string> {
   const client = getMsalClient();
   const cryptoProvider = new CryptoProvider();
 
   const { verifier, challenge } = await cryptoProvider.generatePkceCodes();
 
   const authCodeUrlParams: AuthorizationUrlRequest = {
-    scopes: GRAPH_SCOPES,
+    scopes,
     redirectUri: M365_REDIRECT_URI,
     codeChallenge: challenge,
     codeChallengeMethod: "S256",
@@ -144,7 +144,7 @@ async function acquireTokenInteractive(): Promise<string> {
       try {
         const tokenRequest: AuthorizationCodeRequest = {
           code,
-          scopes: GRAPH_SCOPES,
+          scopes,
           redirectUri: M365_REDIRECT_URI,
           codeVerifier: verifier,
         };
@@ -190,8 +190,13 @@ async function acquireTokenInteractive(): Promise<string> {
 /**
  * Main entry point: get a valid access token.
  * Tries silent first, falls back to interactive login.
+ *
+ * extraScopes: scope aggiuntivi richiesti in modo incrementale solo dai tool che
+ * ne hanno bisogno (es. Mail.ReadWrite per gli allegati grandi). Se il consenso
+ * manca, parte il login interattivo una sola volta; poi il token è in cache.
  */
-export async function getAccessToken(): Promise<string> {
+export async function getAccessToken(extraScopes: string[] = []): Promise<string> {
+  const scopes = [...new Set([...GRAPH_SCOPES, ...extraScopes])];
   // Validate env vars
   if (!M365_CLIENT_ID || !M365_TENANT_ID || !M365_CLIENT_SECRET) {
     throw new Error(
@@ -201,7 +206,7 @@ export async function getAccessToken(): Promise<string> {
   }
 
   // Try silent first
-  const cachedToken = await acquireTokenSilent();
+  const cachedToken = await acquireTokenSilent(scopes);
   if (cachedToken) {
     console.error("[auth] Token ottenuto dalla cache.");
     return cachedToken;
@@ -209,5 +214,5 @@ export async function getAccessToken(): Promise<string> {
 
   // Fall back to interactive
   console.error("[auth] Nessun token in cache, avvio login interattivo...");
-  return acquireTokenInteractive();
+  return acquireTokenInteractive(scopes);
 }
