@@ -68,7 +68,9 @@ Parametri:
   - cc (string | string[], opzionale): Destinatari in copia
   - content_type ("HTML" | "Text", default "HTML"): Formato del corpo
   - attachments (string[], opzionale): Lista di percorsi assoluti a file locali da allegare.
-      Limite totale ~3 MB per richiesta (limite Graph sendMail inline).
+      Fino a 3 MB totali: inline via sendMail. Oltre: bozza + upload session a chunk,
+      max 150 MB per file (richiede lo scope Mail.ReadWrite, chiesto al primo uso con login nel browser).
+      Se un file non esiste, nessuna mail viene inviata e il tool restituisce l'errore.
 
 Restituisce conferma di invio con destinatari, oggetto e nomi degli allegati.
 
@@ -94,6 +96,8 @@ Parametri:
   - message_id (string): ID del messaggio a cui rispondere (ottenibile dal tool outlook_email_search del connector ms365)
   - body (string): Contenuto della risposta
   - reply_all (boolean, default false): Se true, risponde a tutti i destinatari
+  - attachments (string[], opzionale): Percorsi assoluti di file locali da allegare alla risposta,
+      con gli stessi limiti di m365_send_mail (3 MB inline, fino a 150 MB per file via upload session)
 
 Restituisce conferma di invio.
 
@@ -118,7 +122,10 @@ server.registerTool(
 Parametri:
   - message_id (string): ID del messaggio (ottenibile da outlook_email_search)
   - save_to (string, opzionale): Percorso cartella dove salvare i file
-  - mailbox (string, opzionale): Casella delegata/condivisa (es. df@dfsolutions.it); se omesso usa la casella personale
+  - mailbox (string, opzionale): Casella delegata/condivisa (es. df@dfsolutions.it); se omesso usa la casella personale.
+      Va indicata per i messaggi trovati in una casella condivisa (es. con m365_search_shared_mail), altrimenti Graph dà 404.
+
+Gli allegati oltre 4 MB vengono scaricati in binario da /$value. Gli allegati non-file (item, reference) vengono saltati e segnalati.
 
 Restituisce la lista dei file scaricati con nome, percorso e dimensione.
 

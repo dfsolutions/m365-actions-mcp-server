@@ -14,9 +14,9 @@ With both connectors running side by side, Claude can complete full workflows en
 
 | Tool | Description | Works with |
 |------|-------------|------------|
-| `m365_send_mail` | Send a new email, with optional file attachments (local paths, ~3 MB total) | — |
-| `m365_reply_mail` | Reply to an existing email (reply / reply-all) | `outlook_email_search` (Anthropic) to get message ID |
-| `m365_get_attachments` | Download attachments from an email | `outlook_email_search` (Anthropic) to get message ID |
+| `m365_send_mail` | Send a new email, with optional file attachments (local paths; up to 3 MB total inline, larger files up to 150 MB each via upload session) | — |
+| `m365_reply_mail` | Reply to an existing email (reply / reply-all), with optional file attachments | `outlook_email_search` (Anthropic) to get message ID |
+| `m365_get_attachments` | Download attachments from an email, also from shared/delegated mailboxes (`mailbox` param); files over 4 MB are streamed via `/$value` | `outlook_email_search` (Anthropic) to get message ID |
 | `m365_search_shared_mail` | Search emails in shared/delegated mailboxes | Standalone, uses Graph API /users/{mailbox}/messages with KQL search |
 
 ### Calendar
@@ -86,7 +86,18 @@ The Mail.Read.Shared delegated permission must be granted in Azure AD for this t
    - `Channel.ReadBasic.All`
    - `User.Read`
    - `offline_access`
+   - `Mail.ReadWrite` (optional: only needed to send attachments larger than 3 MB, see below)
 7. Click **Grant admin consent**
+
+### Large attachments
+
+`m365_send_mail` and `m365_reply_mail` send attachments inline when they total 3 MB or less (Graph rejects requests over ~4 MB).
+Above that, the server creates a draft in `/me/messages`, uploads each large file in chunks with
+`attachments/createUploadSession` (up to 150 MB per file), then calls `/send`. If anything fails, the draft is deleted.
+
+Creating drafts requires the delegated `Mail.ReadWrite` scope. It is requested incrementally, only the first time a
+large attachment is sent: the browser opens for consent once, then the token is cached. All other tools keep working
+with the base scopes.
 
 ## Installation
 
