@@ -112,7 +112,7 @@ export async function handleSearchMail(params: SearchMailInput): Promise<{
           .api(messagesEndpoint)
           .header("ConsistencyLevel", "eventual")
           .search(`"${kqlQuery}"`)
-          .select("id,subject,from,toRecipients,receivedDateTime,bodyPreview,hasAttachments,isRead,importance,webLink")
+          .select("id,subject,from,toRecipients,receivedDateTime,sentDateTime,createdDateTime,bodyPreview,hasAttachments,isRead,importance,webLink")
           .top(fetchLimit);
 
         if (filters.length > 0) {
@@ -133,7 +133,7 @@ export async function handleSearchMail(params: SearchMailInput): Promise<{
             if (page === 0) {
               let pageRequest = client
                 .api(messagesEndpoint)
-                .select("id,subject,from,toRecipients,receivedDateTime,bodyPreview,hasAttachments,isRead,importance,webLink")
+                .select("id,subject,from,toRecipients,receivedDateTime,sentDateTime,createdDateTime,bodyPreview,hasAttachments,isRead,importance,webLink")
                 .orderby("receivedDateTime desc")
                 .top(pageSize);
               if (filters.length > 0) {
@@ -184,7 +184,7 @@ export async function handleSearchMail(params: SearchMailInput): Promise<{
       // No text search needed, just use OData filters
       let request = client
         .api(messagesEndpoint)
-        .select("id,subject,from,toRecipients,receivedDateTime,bodyPreview,hasAttachments,isRead,importance,webLink")
+        .select("id,subject,from,toRecipients,receivedDateTime,sentDateTime,createdDateTime,bodyPreview,hasAttachments,isRead,importance,webLink")
         .orderby("receivedDateTime desc")
         .top(params.limit);
 
@@ -195,6 +195,11 @@ export async function handleSearchMail(params: SearchMailInput): Promise<{
       const response = await request.get();
       messages = response.value ?? [];
     }
+    // Graph a volte restituisce elementi anomali (es. item del 2019 in f.modolo@)
+    // con il solo id: niente data, oggetto o mittente. Li scartiamo.
+    messages = messages.filter(
+      (m: any) => m.receivedDateTime || m.sentDateTime || m.subject !== undefined || m.from
+    );
     // Trim to requested limit
     messages = messages.slice(0, params.limit);
 
@@ -216,7 +221,7 @@ export async function handleSearchMail(params: SearchMailInput): Promise<{
       sender: m.from?.emailAddress?.address ?? "sconosciuto",
       sender_name: m.from?.emailAddress?.name ?? "",
       to: m.toRecipients?.map((r: any) => r.emailAddress.address).join(", ") ?? "",
-      date: m.receivedDateTime,
+      date: m.receivedDateTime ?? m.sentDateTime ?? m.createdDateTime ?? "",
       preview: m.bodyPreview?.substring(0, 200) ?? "",
       has_attachments: m.hasAttachments,
       is_read: m.isRead,
@@ -227,7 +232,7 @@ export async function handleSearchMail(params: SearchMailInput): Promise<{
     const summary = results
       .map(
         (r, i) =>
-          `${i + 1}. [${r.date.substring(0, 16)}] Da: ${r.sender_name || r.sender}\n   Oggetto: ${r.subject}\n   ${r.preview.substring(0, 120)}...`
+          `${i + 1}. [${r.date ? r.date.substring(0, 16) : "senza data"}] Da: ${r.sender_name || r.sender}\n   Oggetto: ${r.subject}\n   ${r.preview.substring(0, 120)}...`
       )
       .join("\n\n");
 
