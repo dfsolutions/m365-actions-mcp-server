@@ -93,6 +93,13 @@ export const SendMailInputSchema = z
       .describe(
         "Lista di percorsi assoluti a file locali da allegare. Limite totale ~3 MB (Graph sendMail inline)."
       ),
+    mailbox: z
+      .string()
+      .email()
+      .optional()
+      .describe(
+        "Casella da cui inviare (es. df@dfsolutions.it). Se omesso invia dalla casella dell'utente autenticato (f.modolo@). Per una casella diversa servono il permesso Exchange 'Invia come' e lo scope Mail.Send.Shared"
+      ),
   })
   .strict();
 
@@ -112,6 +119,13 @@ export const ReplyMailInputSchema = z
       .boolean()
       .default(false)
       .describe("Se true, risponde a tutti i destinatari (default: false)"),
+    mailbox: z
+      .string()
+      .email()
+      .optional()
+      .describe(
+        "Casella in cui si trova il messaggio e da cui parte la risposta (es. df@dfsolutions.it). Se omesso invia dalla casella dell'utente autenticato (f.modolo@). Per una casella diversa servono il permesso Exchange 'Invia come' e lo scope Mail.Send.Shared"
+      ),
   })
   .strict();
 
@@ -137,7 +151,57 @@ export const GetAttachmentsInputSchema = z
 
 export type GetAttachmentsInput = z.infer<typeof GetAttachmentsInputSchema>;
 
+export const ReadMailInputSchema = z
+  .object({
+    message_id: z
+      .string()
+      .min(1, "L'ID del messaggio è obbligatorio")
+      .describe("ID del messaggio (da m365_search_shared_mail o outlook_email_search)"),
+    mailbox: z
+      .string()
+      .email()
+      .optional()
+      .describe("Casella in cui si trova il messaggio (es. df@dfsolutions.it). Se omesso usa la casella dell'utente autenticato"),
+  })
+  .strict();
+
+export type ReadMailInput = z.infer<typeof ReadMailInputSchema>;
+
 // ── Helpers ──────────────────────────────────────────────
+
+function mailboxBase(mailbox?: string): string {
+  return mailbox ? `/users/${encodeURIComponent(mailbox)}` : "/me";
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(p|div|tr|li|h[1-6])\b[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&amp;/g, "&")
+    .replace(/﻿/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function addressList(list?: Array<{ emailAddress?: { name?: string; address?: string } }>): string {
+  return (list ?? [])
+    .map((r) => {
+      const name = r.emailAddress?.name;
+      const addr = r.emailAddress?.address ?? "";
+      return name && name !== addr ? `${name} <${addr}>` : addr;
+    })
+    .join(", ");
+}
 
 function toRecipients(emails: string | string[]): MailRecipient[] {
   const list = Array.isArray(emails) ? emails : [emails];
@@ -171,12 +235,14 @@ export async function handleSendMail(params: SendMailInput): Promise<{
       },
     };
 
-    await client.api("/me/sendMail").post(payload);
+    await client.api(`${mailboxBase(params.mailbox)}/sendMail`).post(payload);
 
     const recipients = Array.isArray(params.to) ? params.to.join(", ") : params.to;
     const attachmentNames = attachments?.map((a) => a.name) ?? [];
+    const fromMailbox = params.mailbox ?? "casella dell'utente autenticato";
     const output = {
       status: "sent",
+      from: fromMailbox,
       to: recipients,
       subject: params.subject,
       attachments: attachmentNames,
@@ -191,7 +257,7 @@ export async function handleSendMail(params: SendMailInput): Promise<{
       content: [
         {
           type: "text" as const,
-          text: `Mail inviata con successo a ${recipients} — oggetto: "${params.subject}"${attachmentSuffix}`,
+          text: `Mail inviata da ${fromMailbox} a ${recipients} — oggetto: "${params.subject}"${attachmentSuffix}`,
         },
       ],
       structuredContent: output,
@@ -210,9 +276,8 @@ export async function handleReplyMail(params: ReplyMailInput): Promise<{
   try {
     const client = await getGraphClient();
 
-    const endpoint = params.reply_all
-      ? `/me/messages/${params.message_id}/replyAll`
-      : `/me/messages/${params.message_id}/reply`;
+    const base = `${mailboxBase(params.mailbox)}/messages/${encodeURIComponent(params.message_id)}`;
+    const endpoint = params.reply_all ? `${base}/replyAll` : `${base}/reply`;
 
     await client.api(endpoint).post({
       comment: params.body,
@@ -223,13 +288,14 @@ export async function handleReplyMail(params: ReplyMailInput): Promise<{
       status: "replied",
       message_id: params.message_id,
       reply_all: params.reply_all,
+      from: params.mailbox ?? "casella dell'utente autenticato",
     };
 
     return {
       content: [
         {
           type: "text" as const,
-          text: `${action} inviata con successo al messaggio ${params.message_id}`,
+          text: `${action} inviata da ${params.mailbox ?? "casella dell'utente autenticato"} al messaggio ${params.message_id}`,
         },
       ],
       structuredContent: output,
@@ -323,6 +389,77 @@ export async function handleGetAttachments(params: GetAttachmentsInput): Promise
         {
           type: "text" as const,
           text: `${savedFiles.length} allegato/i scaricato/i:\n${fileList}`,
+        },
+      ],
+      structuredContent: output,
+    };
+  } catch (error) {
+    return {
+      content: [{ type: "text" as const, text: handleGraphError(error) }],
+    };
+  }
+}
+
+export async function handleReadMail(params: ReadMailInput): Promise<{
+  content: Array<{ type: "text"; text: string }>;
+  structuredContent?: Record<string, unknown>;
+}> {
+  try {
+    const client = await getGraphClient();
+    const base = `${mailboxBase(params.mailbox)}/messages/${encodeURIComponent(params.message_id)}`;
+
+    const m = await client
+      .api(base)
+      .select(
+        "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,body,hasAttachments,isRead,importance,webLink,conversationId"
+      )
+      .get();
+
+    let attachments: Array<{ name: string; size: number; contentType: string }> = [];
+    if (m.hasAttachments) {
+      const att = await client.api(`${base}/attachments`).select("name,size,contentType,isInline").get();
+      attachments = (att.value ?? [])
+        .filter((a: any) => !a.isInline)
+        .map((a: any) => ({ name: a.name, size: a.size, contentType: a.contentType }));
+    }
+
+    const rawBody: string = m.body?.content ?? "";
+    let text = m.body?.contentType === "html" ? htmlToText(rawBody) : rawBody.trim();
+    const MAX_BODY = 20000;
+    const truncated = text.length > MAX_BODY;
+    if (truncated) text = text.substring(0, MAX_BODY);
+
+    const output = {
+      id: m.id,
+      mailbox: params.mailbox ?? "casella dell'utente autenticato",
+      subject: m.subject ?? "(nessun oggetto)",
+      from: addressList(m.from ? [m.from] : []),
+      to: addressList(m.toRecipients),
+      cc: addressList(m.ccRecipients),
+      date: m.receivedDateTime ?? m.sentDateTime ?? "",
+      is_read: m.isRead,
+      importance: m.importance,
+      attachments,
+      body: text,
+      body_truncated: truncated,
+      web_link: m.webLink,
+      conversation_id: m.conversationId,
+    };
+
+    const attLine =
+      attachments.length > 0
+        ? `Allegati: ${attachments.map((a) => `${a.name} (${(a.size / 1024).toFixed(0)} KB)`).join(", ")}\n`
+        : "";
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text:
+            `Oggetto: ${output.subject}\nDa: ${output.from}\nA: ${output.to}\n` +
+            (output.cc ? `Cc: ${output.cc}\n` : "") +
+            `Data: ${output.date}\n${attLine}\n${text}` +
+            (truncated ? "\n\n[testo troncato a 20.000 caratteri]" : ""),
         },
       ],
       structuredContent: output,

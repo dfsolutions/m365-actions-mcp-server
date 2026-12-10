@@ -16,9 +16,11 @@ import {
   SendMailInputSchema,
   ReplyMailInputSchema,
   GetAttachmentsInputSchema,
+  ReadMailInputSchema,
   handleSendMail,
   handleReplyMail,
   handleGetAttachments,
+  handleReadMail,
 } from "./tools/mail.js";
 
 import {
@@ -69,8 +71,11 @@ Parametri:
   - content_type ("HTML" | "Text", default "HTML"): Formato del corpo
   - attachments (string[], opzionale): Lista di percorsi assoluti a file locali da allegare.
       Limite totale ~3 MB per richiesta (limite Graph sendMail inline).
+  - mailbox (string, opzionale): Casella da cui inviare, es. df@dfsolutions.it.
+      Se omesso parte da f.modolo@dfsolutions.it (account autenticato). Scegli sempre
+      esplicitamente la casella quando l'utente dice "da df" o "da f.modolo".
 
-Restituisce conferma di invio con destinatari, oggetto e nomi degli allegati.
+Restituisce conferma di invio con casella mittente, destinatari, oggetto e nomi degli allegati.
 
 Usa questo tool per inviare nuove email con o senza allegati. Per rispondere a una mail esistente, usa m365_reply_mail.`,
     inputSchema: SendMailInputSchema,
@@ -94,10 +99,12 @@ Parametri:
   - message_id (string): ID del messaggio a cui rispondere (ottenibile dal tool outlook_email_search del connector ms365)
   - body (string): Contenuto della risposta
   - reply_all (boolean, default false): Se true, risponde a tutti i destinatari
+  - mailbox (string, opzionale): Casella in cui si trova il messaggio, da cui parte anche la risposta
+      (es. df@dfsolutions.it). Obbligatorio per i messaggi di df@: gli ID valgono solo nella loro casella.
 
 Restituisce conferma di invio.
 
-Usa outlook_email_search per ottenere il message_id prima di chiamare questo tool.`,
+Usa m365_search_shared_mail (o outlook_email_search) per ottenere il message_id prima di chiamare questo tool.`,
     inputSchema: ReplyMailInputSchema,
     annotations: {
       readOnlyHint: false,
@@ -107,6 +114,29 @@ Usa outlook_email_search per ottenere il message_id prima di chiamare questo too
     },
   },
   async (params) => handleReplyMail(params)
+);
+
+server.registerTool(
+  "m365_read_mail",
+  {
+    title: "Leggi Mail (Microsoft 365)",
+    description: `Legge una mail completa (mittente, destinatari, data, elenco allegati e testo) da Microsoft 365.
+
+Parametri:
+  - message_id (string): ID del messaggio (da m365_search_shared_mail o outlook_email_search)
+  - mailbox (string, opzionale): Casella in cui si trova il messaggio (es. df@dfsolutions.it o f.modolo@dfsolutions.it).
+      Se omesso usa la casella dell'utente autenticato (f.modolo@).
+
+Il corpo HTML viene convertito in testo (max 20.000 caratteri). Per scaricare gli allegati usa m365_get_attachments.`,
+    inputSchema: ReadMailInputSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  async (params) => handleReadMail(params)
 );
 
 server.registerTool(

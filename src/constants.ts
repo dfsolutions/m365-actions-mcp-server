@@ -14,6 +14,7 @@ export const M365_USER_EMAIL = process.env.M365_USER_EMAIL ?? "";
 
 export const GRAPH_SCOPES = [
   "Mail.Send",
+  "Mail.Send.Shared",
   "Mail.Read",
   "Mail.Read.Shared",
   "Calendars.ReadWrite",
